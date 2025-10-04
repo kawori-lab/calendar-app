@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>カレンダー（パスワード保護）</title>
+<style>
+  /* --- 基本スタイル --- */
+  :root{
+    --wine:#8B1E3F; /* ワインレッド */
+    --muted:#f6f2f3;
+    --accent:#8B1E3F;
+    --card-bg:#ffffff;
+  }
+  html,body{margin:0;padding:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,'Hiragino Kaku Gothic ProN',Meiryo,sans-serif;background:#fff;color:#222}
+  .app {max-width:1024px;margin:18px auto;padding:12px;}
+  header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;}
+  h1{margin:0;color:var(--wine);font-size:20px}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{cursor:pointer;border:0;background:var(--muted);padding:6px 10px;border-radius:8px}
+  button.primary{background:var(--wine);color:#fff}
+  .users{display:flex;gap:12px;align-items:center}
+  .calendar-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+  .cell{background:var(--card-bg);border-radius:8px;padding:8px;min-height:84px;border:1px solid #eee;box-sizing:border-box;position:relative}
+  .cell.out{opacity:.45}
+  .cell .date{position:absolute;top:6px;right:8px;font-size:12px}
+  .today{box-shadow:0 0 0 2px rgba(139,30,63,.12) inset;border:2px solid rgba(139,30,63,.25)}
+  .task-pill{display:block;padding:2px 6px;border-radius:6px;font-size:12px;color:#fff;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .legend{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .month-header{display:flex;align-items:center;gap:8px}
+  .day-viewport{margin-top:14px}
+  .timeline{overflow:auto;border:1px solid #eee;border-radius:8px}
+  .timeline-grid{display:grid;grid-template-columns:80px repeat(2,1fr)} /* 2 users: adapt */
+  .hour-row{display:contents}
+  .hour-label{padding:6px;border-top:1px solid #f0f0f0;font-size:13px;background:#fafafa}
+  .slot{min-height:44px;border-left:1px solid #f2f2f2;position:relative}
+  .slot .task-block{position:absolute;left:6px;right:6px;top:6px;padding:6px;border-radius:6px;color:#fff;font-size:13px}
+  /* colors */
+  .cat-work{background:#2f9b4e} /* 仕事 緑 */
+  .cat-play{background:#e96aa6} /* 遊び ピンク */
+  .cat-trip{background:#2b7be9} /* 旅行 青 */
+  .cat-lesson{background:#f48c2b} /* 習い事 オレンジ */
+  .cat-other{background:#7a57a6} /* その他 紫/灰っぽく */
+  /* modal */
+  .modal-bg{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:40}
+  .modal{background:#fff;padding:14px;border-radius:10px;max-width:420px;width:92%}
+  .field{margin-bottom:8px}
+  input[type="text"], input[type="date"], input[type="time"], select, textarea {width:100%;padding:8px;border:1px solid #ddd;border-radius:8px}
+  label{font-size:13px}
+  .row{display:flex;gap:8px}
+  .small{font-size:12px;color:#666}
+  /* responsive */
+  @media(max-width:600px){
+    .cell{min-height:72px;padding:6px}
+    h1{font-size:18px}
+    .timeline-grid{grid-template-columns:60px repeat(2,1fr)}
+  }
+</style>
+</head>
+<body>
+<div id="app" class="app" hidden>
+  <header>
+    <h1>📅 カレンダー</h1>
+    <div class="controls">
+      <div class="month-header">
+        <button id="prevBtn">◀</button>
+        <div id="monthLabel" style="min-width:140px;text-align:center;font-weight:600"></div>
+        <button id="nextBtn">▶</button>
+      </div>
+      <div style="width:12px"></div>
+      <div class="users" id="usersToggle"></div>
+      <button id="viewMonthBtn" class="primary">月表示</button>
+      <button id="viewDayBtn">日表示</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="monthView">
+      <div class="calendar-grid" id="calendarGrid"></div>
+      <div class="legend" id="legendArea"></div>
+    </div>
+
+    <div id="dayView" class="day-viewport" style="display:none">
+      <div id="dayTitle" style="font-weight:700;margin-bottom:8px"></div>
+      <div class="timeline" id="timelineArea"></div>
+    </div>
+
+    <div style="margin-top:12px" id="tasksList"></div>
+  </main>
+
+  <button id="addBtn" title="追加" style="position:fixed;right:18px;bottom:18px;border-radius:50%;width:56px;height:56px;background:var(--wine);color:#fff;border:0;font-size:24px">＋</button>
+</div>
+
+<!-- パスワード画面 -->
+<div id="gate" class="modal-bg">
+  <div class="modal" style="text-align:center">
+    <h2 style="margin-top:0;color:var(--wine)">パスワードを入力してください</h2>
+    <input id="pwInput" type="password" placeholder="パスワード" style="margin-bottom:8px;padding:8px;border-radius:8px;border:1px solid #ddd;width:100%">
+    <div id="pwErr" style="color:#c33;height:18px;margin-bottom:8px"></div>
+    <div style="display:flex;gap:8px;justify-content:center">
+      <button id="pwBtn" class="primary">ログイン</button>
+      <button id="pwCancel">キャンセル</button>
+    </div>
+    <p class="small" style="margin-top:10px">※ 共有パスワードを知っている友達だけが閲覧できます</p>
+  </div>
+</div>
+
+<!-- 予定フォームモーダル -->
+<div id="modalForm" style="display:none"></div>
+
+<script>
+/* ====================
+   シングルファイル カレンダー（簡易版）
+   - データは localStorage に保存
+   - パスワード = "0729"
+   - ユーザー: ゆま (id=1), しんちゃん (id=2)
+   - 週始まり: 月曜
+   ==================== */
+
+/* ---------- 設定 ---------- */
+const PASSWORD = "0729";
+const users = [{id:1,name:"ゆま"}, {id:2,name:"しんちゃん"}];
+const categoryMap = {
+  "仕事":"cat-work",
+  "遊び":"cat-play",
+  "旅行":"cat-trip",
+  "習い事":"cat-lesson",
+  "その他":"cat-other"
+};
+
+/* ---------- ユーティリティ ---------- */
+function $(s){return document.querySelector(s)}
+function fmtDate(d){ // yyyy-mm-dd
+  const y=d.getFullYear(); const m=('0'+(d.getMonth()+1)).slice(-2); const day=('0'+d.getDate()).slice(-2);
+  return `${y}-${m}-${day}`;
+}
+function parseDate(s){ return new Date(s+'T00:00:00'); }
+
+/* ---------- 永続データ ---------- */
+let tasks = JSON.parse(localStorage.getItem('calendar_tasks')||'[]');
+let selectedUsers = users.map(u=>u.id); // all selected by default
+let current = new Date(); // showing month of this date
+let viewMode = 'month'; // month | day
+let selectedDay = null;
+
+/* ---------- DOM ---------- */
+const app = $('#app');
+const gate = $('#gate');
+const pwInput = $('#pwInput');
+const pwBtn = $('#pwBtn');
+const pwErr = $('#pwErr');
+const prevBtn = $('#prevBtn');
+const nextBtn = $('#nextBtn');
+const monthLabel = $('#monthLabel');
+const calendarGrid = $('#calendarGrid');
+const legendArea = $('#legendArea');
+const usersToggle = $('#usersToggle');
+const viewMonthBtn = $('#viewMonthBtn');
+const viewDayBtn = $('#viewDayBtn');
+const monthView = $('#monthView');
+const dayView = $('#dayView');
+const dayTitle = $('#dayTitle');
+const timelineArea = $('#timelineArea');
+const tasksList = $('#tasksList');
+const addBtn = $('#addBtn');
+const modalForm = $('#modalForm');
+
+/* ---------- パスワードゲート ---------- */
+pwBtn.addEventListener('click', ()=>tryLogin());
+pwInput.addEventListener('keyup', (e)=>{ if(e.key==='Enter') tryLogin(); });
+$('#pwCancel').addEventListener('click', ()=>{ pwInput.value=''; pwErr.textContent=''; });
+
+function tryLogin(){
+  if(pwInput.value === PASSWORD){
+    gate.style.display='none';
+    app.hidden=false;
+    renderAll();
+  } else {
+    pwErr.textContent='パスワードが違います';
+  }
+}
+
+/* ---------- ユーザー切り替え UI ---------- */
+function renderUserToggles(){
+  usersToggle.innerHTML='';
+  users.forEach(u=>{
+    const id='user_'+u.id;
+    const lab=document.createElement('label'); lab.className='row';
+    const cb=document.createElement('input'); cb.type='checkbox'; cb.id=id; cb.checked = selectedUsers.includes(u.id);
+    cb.addEventListener('change', ()=>{
+      if(cb.checked) selectedUsers.push(u.id); else selectedUsers = selectedUsers.filter(i=>i!==u.id);
+      renderAll();
+    });
+    const span=document.createElement('span'); span.textContent=' '+u.name;
+    lab.appendChild(cb); lab.appendChild(span);
+    usersToggle.appendChild(lab);
+  });
+}
+
+/* ---------- カレンダー描画（月表示） ---------- */
+function startOfMonth(d){ return new Date(d.getFullYear(), d.getMonth(), 1); }
+function endOfMonthLocal(d){ return new Date(d.getFullYear(), d.getMonth()+1, 0); }
+function startOfWeekMon(d){
+  const c = new Date(d); const day=c.getDay(); // 0 Sun
+  const diff = (day===0? -6 : 1 - day); // move to Monday
+  c.setDate(c.getDate() + diff);
+  c.setHours(0,0,0,0); return c;
+}
+function endOfWeekMon(d){
+  const start = startOfWeekMon(d); start.setDate(start.getDate()+6); return start;
+}
+
+function renderMonth(){
+  calendarGrid.innerHTML='';
+  const monthStart = startOfMonth(current);
+  const monthEnd = endOfMonthLocal(current);
+  const start = startOfWeekMon(monthStart);
+  const end = endOfWeekMon(monthEnd);
+  monthLabel.textContent = `${monthStart.getFullYear()}年 ${monthStart.getMonth()+1}月`;
+  // build days
+  const days = [];
+  for(let d=new Date(start); d<=end; d.setDate(d.getDate()+1)){
+    days.push(new Date(d));
+  }
+  days.forEach(d=>{
+    const cell = document.createElement('div'); cell.className='cell';
+    if(d.getMonth() !== current.getMonth()) cell.classList.add('out');
+    if(fmtDate(d) === fmtDate(new Date())) cell.classList.add('today');
+    const dateSpan = document.createElement('div'); dateSpan.className='date'; dateSpan.textContent = d.getDate();
+    cell.appendChild(dateSpan);
+    // tasks for day for selected users
+    const tasksOnDay = tasks.filter(t => selectedUsers.includes(t.userId) && t.date === fmtDate(d));
+    tasksOnDay.slice(0,2).forEach(t=>{
+      const div=document.createElement('div'); div.className='task-pill '+categoryMap[t.category]||'';
+      div.textContent = (users.find(u=>u.id===t.userId)?.name||'') + ': ' + t.title;
+      cell.appendChild(div);
+    });
+    if(tasksOnDay.length>2){
+      const more=document.createElement('div'); more.className='small'; more.textContent = `+${tasksOnDay.length-2}件`;
+      cell.appendChild(more);
+    }
+    cell.addEventListener('click', ()=>{ selectedDay = new Date(d); viewMode='day'; renderAll(); });
+    calendarGrid.appendChild(cell);
+  });
+}
+
+/* ---------- 日表示（時間軸 × ユーザー） ---------- */
+function renderDay(){
+  if(!selectedDay) selectedDay = new Date();
+  dayTitle.textContent = `${selectedDay.getFullYear()}/${selectedDay.getMonth()+1}/${selectedDay.getDate()} の予定`;
+  // timeline grid for hours and selected users
+  const filteredUsers = users.filter(u=>selectedUsers.includes(u.id));
+  let gridCols = 80 + 'px ';
+  gridCols += filteredUsers.map(()=> '1fr ').join('');
+  // build html
+  let html = '';
+  // header row
+  html += '<div class="timeline-grid" style="grid-template-columns:80px '+filteredUsers.map(()=> '1fr').join(' ')+'">';
+  html += '<div style="padding:8px;font-weight:700;background:#fafafa">時間</div>';
+  filteredUsers.forEach(u=> html += `<div style="padding:8px;text-align:center;font-weight:700;background:#fafafa">${u.name}</div>`);
+  // hours
+  for(let hour=0; hour<24; hour++){
+    html += `<div class="hour-label">${hour}:00</div>`;
+    filteredUsers.forEach(u=>{
+      // find a task for this user at this hour
+      const match = tasks.find(t=> t.userId===u.id && t.date===fmtDate(selectedDay) && t.time && Number(t.time.split(':')[0])===hour);
+      if(match){
+        html += `<div class="slot"><div class="task-block ${categoryMap[match.category]||''}">${match.title}</div></div>`;
+      } else {
+        html += `<div class="slot"></div>`;
+      }
+    });
+  }
+  html += '</div>';
+  timelineArea.innerHTML = html;
+}
+
+/* ---------- タスク一覧（下部） ---------- */
+function renderTasksList(){
+  tasksList.innerHTML = '';
+  const selDayStr = selectedDay ? fmtDate(selectedDay) : null;
+  const show = tasks.filter(t => (selDayStr ? t.date === selDayStr : true) && selectedUsers.includes(t.userId));
+  show.forEach(t=>{
+    const wrap = document.createElement('div'); wrap.style.marginBottom='8px';
+    wrap.innerHTML = `<div style="padding:8px;border-radius:8px;border:1px solid #eee;background:#fff;display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <div style="font-weight:700">${t.title} <span class="small">(${t.date} ${t.time||''})</span></div>
+        <div class="small">${users.find(u=>u.id===t.userId)?.name} ・ ${t.category}</div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button data-id="${t.id}" class="editBtn">編集</button>
+        <button data-id="${t.id}" class="delBtn" style="background:#ff6b6b;color:#fff;border-radius:6px;padding:6px;border:0">削除</button>
+      </div>
+    </div>`;
+    tasksList.appendChild(wrap);
+  });
+  // bind edit/delete
+  document.querySelectorAll('.delBtn').forEach(b=>{
+    b.addEventListener('click', e=>{
+      const id = Number(e.currentTarget.getAttribute('data-id'));
+      tasks = tasks.filter(t=>t.id!==id);
+      saveAndRender();
+    });
+  });
+  document.querySelectorAll('.editBtn').forEach(b=>{
+    b.addEventListener('click', e=>{
+      const id = Number(e.currentTarget.getAttribute('data-id'));
+      const t = tasks.find(tt=>tt.id===id);
+      openForm(t);
+    });
+  });
+}
+
+/* ---------- 保存 ---------- */
+function saveAndRender(){
+  localStorage.setItem('calendar_tasks', JSON.stringify(tasks));
+  renderAll();
+}
+
+/* ---------- フォーム（追加・編集） ---------- */
+function openForm(task){
+  const isEdit = !!task;
+  const modal = document.createElement('div'); modal.className='modal-bg';
+  modal.innerHTML = `<div class="modal">
+    <h3 style="margin-top:0">${isEdit ? '予定を編集' : '予定を追加'}</h3>
+    <div class="field"><label>タイトル</label><input id="f_title" type="text" value="${isEdit ? escapeHtml(task.title) : ''}"></div>
+    <div class="field"><label>日付</label><input id="f_date" type="date" value="${isEdit ? task.date : fmtDate(selectedDay||new Date())}"></div>
+    <div class="row">
+      <div style="flex:1"><label>時間</label><input id="f_time" type="time" value="${isEdit && task.time ? task.time : ''}"></div>
+      <div style="flex:1"><label>所要時間</label><input id="f_dur" type="text" value="${isEdit ? (task.duration||'') : ''}" placeholder="例: 1h"></div>
+    </div>
+    <div class="field"><label>カテゴリー</label>
+      <select id="f_cat">
+        <option>仕事</option><option>遊び</option><option>旅行</option><option>習い事</option><option>その他</option>
+      </select>
+    </div>
+    <div class="field"><label>ユーザー</label>
+      <select id="f_user">${users.map(u=>`<option value="${u.id}">${u.name}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label>メモ</label><textarea id="f_note" rows="3">${isEdit ? escapeHtml(task.note||'') : ''}</textarea></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button id="f_cancel">キャンセル</button>
+      <button id="f_save" class="primary">${isEdit ? '更新' : '追加'}</button>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+  // set defaults
+  if(isEdit){
+    $('#f_cat').value = task.category;
+    $('#f_user').value = String(task.userId);
+  }
+  // events
+  $('#f_cancel').addEventListener('click', ()=>{ modal.remove(); });
+  $('#f_save').addEventListener('click', ()=>{
+    const t = {
+      id: isEdit ? task.id : Date.now(),
+      title: $('#f_title').value.trim(),
+      date: $('#f_date').value,
+      time: $('#f_time').value,
+      duration: $('#f_dur').value,
+      note: $('#f_note').value,
+      category: $('#f_cat').value,
+      userId: Number($('#f_user').value)
+    };
+    if(!t.title || !t.date){ alert('タイトルと日付は必須です'); return; }
+    if(isEdit) tasks = tasks.map(tt=>tt.id===t.id ? t : tt); else tasks.push(t);
+    modal.remove();
+    saveAndRender();
+  });
+}
+
+/* escape */
+function escapeHtml(str){ return (str||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+/* ---------- 全体描画 ---------- */
+function renderAll(){
+  renderUserToggles();
+  if(viewMode==='month'){ monthView.style.display='block'; dayView.style.display='none'; renderMonth(); }
+  else { monthView.style.display='none'; dayView.style.display='block'; renderDay(); }
+  renderTasksList();
+  renderLegend();
+}
+
+/* legend */
+function renderLegend(){
+  legendArea.innerHTML = '';
+  const cats = Object.keys(categoryMap);
+  cats.forEach(c=>{
+    const d=document.createElement('div'); d.style.display='flex'; d.style.alignItems='center'; d.style.gap='6px';
+    const s=document.createElement('div'); s.style.width='12px'; s.style.height='12px'; s.style.borderRadius='3px';
+    // map to color class
+    const cls = categoryMap[c];
+    if(cls==='cat-work') s.style.background='#2f9b4e'; else if(cls==='cat-play') s.style.background='#e96aa6';
+    else if(cls==='cat-trip') s.style.background='#2b7be9'; else if(cls==='cat-lesson') s.style.background='#f48c2b'; else s.style.background='#7a57a6';
+    const span=document.createElement('span'); span.textContent=c;
+    d.appendChild(s); d.appendChild(span); legendArea.appendChild(d);
+  });
+}
+
+/* ---------- イベントバインド ---------- */
+prevBtn.addEventListener('click', ()=>{ current.setMonth(current.getMonth()-1); renderAll(); });
+nextBtn.addEventListener('click', ()=>{ current.setMonth(current.getMonth()+1); renderAll(); });
+viewMonthBtn.addEventListener('click', ()=>{ viewMode='month'; renderAll(); viewMonthBtn.classList.add('primary'); viewDayBtn.classList.remove('primary'); });
+viewDayBtn.addEventListener('click', ()=>{ viewMode='day'; renderAll(); viewDayBtn.classList.add('primary'); viewMonthBtn.classList.remove('primary'); });
+
+addBtn.addEventListener('click', ()=> openForm(null) );
+
+/* ---------- 初期描画 or パスワード待ち ---------- */
+window.addEventListener('load', ()=>{
+  // if localStorage empty, add sample tasks (optional)
+  if(!localStorage.getItem('calendar_tasks')) {
+    const today = new Date(); const sd = fmtDate(today);
+    tasks.push({id:Date.now(), userId:1, title:'サンプル会議', date:sd, time:'10:00', category:'仕事', note:''});
+    localStorage.setItem('calendar_tasks', JSON.stringify(tasks));
+  }
+});
+
+/* ---------- helper for endOfWeekMon used earlier ---------- */
+function endOfWeekMon(d){
+  const s = startOfWeekMon(d); s.setDate(s.getDate()+6); return s;
+}
+
+</script>
+</body>
+</html>
